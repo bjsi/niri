@@ -67,6 +67,13 @@ pub struct ScrollingSpace<W: LayoutElement> {
     /// View offset to restore after unfullscreening or unmaximizing.
     view_offset_to_restore: Option<f64>,
 
+    /// View offset to restore when a column's full width is toggled back off.
+    ///
+    /// Without this, untoggling leaves the view where the full-width column put it: the
+    /// now-narrow column sits pinned to the left edge with empty space beside it, because
+    /// the minimal-scroll logic considers it fully visible and never re-fits.
+    view_offset_before_full_width: Option<f64>,
+
     /// Windows in the closing animation.
     closing_windows: Vec<ClosingWindow>,
 
@@ -300,6 +307,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             view_offset: ViewOffset::Static(0.),
             activate_prev_column_on_removal: None,
             view_offset_to_restore: None,
+            view_offset_before_full_width: None,
             closing_windows: Vec::new(),
             view_size,
             working_area,
@@ -1199,6 +1207,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         if column_idx == self.active_column_idx {
             self.view_offset_to_restore = None;
+            self.view_offset_before_full_width = None;
         }
 
         if self.columns.is_empty() {
@@ -2598,10 +2607,37 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return;
         }
 
+        let was_full_width = self.columns[self.active_column_idx].is_full_width;
+
         let col = &mut self.columns[self.active_column_idx];
         col.toggle_full_width();
 
         cancel_resize_for_column(&mut self.interactive_resize, col);
+
+        let is_full_width = self.columns[self.active_column_idx].is_full_width;
+
+        if !was_full_width && is_full_width {
+            // Store the view offset so untoggling can put the view back where it was.
+            self.view_offset_before_full_width = Some(self.view_offset.stationary());
+        } else if was_full_width && !is_full_width {
+            if let Some(prev_offset) = self.view_offset_before_full_width.take() {
+                self.animate_view_offset(self.active_column_idx, prev_offset);
+            } else {
+                // No stored offset (e.g. the column was already full-width when niri
+                // started). Fit the column explicitly: right-aligned for the last column,
+                // left-aligned otherwise. The generic fit helper cannot be used here
+                // because it considers the mis-scrolled column already visible.
+                let area = self.working_area;
+                let width = self.columns[self.active_column_idx].width();
+                let padding = ((area.size.w - width) / 2.).clamp(0., self.options.layout.gaps);
+                let offset = if self.active_column_idx + 1 == self.columns.len() {
+                    -(area.size.w - padding - width)
+                } else {
+                    -padding
+                };
+                self.animate_view_offset(self.active_column_idx, offset - area.loc.x);
+            }
+        }
     }
 
     pub fn set_window_width(&mut self, window: Option<&W::Id>, change: SizeChange) {
