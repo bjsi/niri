@@ -1404,8 +1404,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     self.options.animations.horizontal_view_movement.0
                 };
 
-                // Restore the view offset upon unfullscreening if needed.
-                if let Some(prev_offset) = unfullscreen_offset {
+                // Restore the view offset upon unfullscreening if needed. The same
+                // mechanism restores the offset staged by toggle_full_width: doing it
+                // here, on the commit of the new size, keeps it ordered after any late
+                // commits of the old full-width size.
+                let full_width_offset = if col_idx == self.active_column_idx
+                    && !self.columns[col_idx].is_full_width
+                {
+                    self.view_offset_before_full_width.take()
+                } else {
+                    None
+                };
+                if let Some(prev_offset) = unfullscreen_offset.or(full_width_offset) {
                     self.animate_view_offset_with_config(col_idx, prev_offset, config);
                 }
 
@@ -2620,11 +2630,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             // Store the view offset so untoggling can put the view back where it was.
             self.view_offset_before_full_width = Some(self.view_offset.stationary());
         } else if was_full_width && !is_full_width {
-            if let Some(prev_offset) = self.view_offset_before_full_width.take() {
-                self.animate_view_offset(self.active_column_idx, prev_offset);
-            } else {
+            if self.view_offset_before_full_width.is_none() {
                 // No stored offset (e.g. the column was already full-width when niri
-                // started). Fit the column explicitly: right-aligned for the last column,
+                // started). Stage an explicit fit: right-aligned for the last column,
                 // left-aligned otherwise. The generic fit helper cannot be used here
                 // because it considers the mis-scrolled column already visible.
                 let area = self.working_area;
@@ -2635,8 +2643,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 } else {
                     -padding
                 };
-                self.animate_view_offset(self.active_column_idx, offset - area.loc.x);
+                self.view_offset_before_full_width = Some(offset - area.loc.x);
             }
+            // The restore happens in update_window() once the window commits its
+            // smaller size. Animating here instead races clients that commit the
+            // previous (full-width) size late -- Chromium does (see the comment in
+            // update_window) -- and the commit handler's re-fit then computes
+            // against the stale size and overrides the restore.
         }
     }
 
