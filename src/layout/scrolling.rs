@@ -1404,13 +1404,16 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     self.options.animations.horizontal_view_movement.0
                 };
 
-                // Restore the view offset upon unfullscreening if needed. The same
-                // mechanism restores the offset staged by toggle_full_width: doing it
-                // here, on the commit of the new size, keeps it ordered after any late
-                // commits of the old full-width size.
-                let full_width_offset = if col_idx == self.active_column_idx
+                // Restore the view offset upon untoggling full width. It is staged by
+                // toggle_full_width and consumed here, on the commit that actually
+                // shrinks the column (offset > 0): clients can commit the old
+                // full-width size late (Chromium does, see above), and both consuming
+                // on such a stale commit and letting the re-fit below run against it
+                // would land the view on the full-width position instead.
+                let full_width_pending = col_idx == self.active_column_idx
                     && !self.columns[col_idx].is_full_width
-                {
+                    && self.view_offset_before_full_width.is_some();
+                let full_width_offset = if full_width_pending && offset > 0. {
                     self.view_offset_before_full_width.take()
                 } else {
                     None
@@ -1419,9 +1422,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     self.animate_view_offset_with_config(col_idx, prev_offset, config);
                 }
 
-                // FIXME: we will want to skip the animation in some cases here to make continuously
-                // resizing windows not look janky.
-                self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
+                if full_width_pending && full_width_offset.is_none() {
+                    // A stale commit of the old full-width size while the untoggle's
+                    // shrink commit is still pending: leave the view alone.
+                } else {
+                    // FIXME: we will want to skip the animation in some cases here to make continuously
+                    // resizing windows not look janky.
+                    self.animate_view_offset_to_column_with_config(None, col_idx, None, config);
+                }
             }
         }
     }
