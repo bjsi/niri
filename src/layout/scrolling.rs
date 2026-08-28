@@ -699,6 +699,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         new_view_offset: f64,
         config: niri_config::Animation,
     ) {
+        eprintln!(
+            "AVO idx={idx} new={new_view_offset:.1} cur={:.1} tgt={:.1}",
+            self.view_offset.current(),
+            self.view_offset.target()
+        );
         let new_col_x = self.column_x(idx);
         let old_col_x = self.column_x(self.active_column_idx);
         let offset_delta = old_col_x - new_col_x;
@@ -1418,6 +1423,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 } else {
                     None
                 };
+                if full_width_pending {
+                    eprintln!("UW pending offset={offset:.1} consume={full_width_offset:?}");
+                }
                 if let Some(prev_offset) = unfullscreen_offset.or(full_width_offset) {
                     self.animate_view_offset_with_config(col_idx, prev_offset, config);
                 }
@@ -2637,6 +2645,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if !was_full_width && is_full_width {
             // Store the view offset so untoggling can put the view back where it was.
             self.view_offset_before_full_width = Some(self.view_offset.stationary());
+            eprintln!("TFW save {:?}", self.view_offset_before_full_width);
         } else if was_full_width && !is_full_width {
             if self.view_offset_before_full_width.is_none() {
                 // No stored offset (e.g. the column was already full-width when niri
